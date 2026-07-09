@@ -1,0 +1,32 @@
+# 二进制文件
+server.exe
+server_cgo.exe
+server_test.exe
+server
+
+# Rust 编译产物
+rust_tokenizer/target/
+
+# 前端
+frontend/node_modules/
+frontend/dist/
+
+# 环境变量
+.env
+
+# 日志
+*.log
+
+# 系统文件
+.DS_Store
+Thumbs.db
+
+# IDE
+.idea/
+.vscode/
+*.swp
+*.swo
+
+# 临时文件
+payload.json
+server_cgo
