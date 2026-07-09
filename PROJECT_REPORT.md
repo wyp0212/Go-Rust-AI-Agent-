@@ -193,4 +193,4 @@
 
 ---
 
-**当前状态：可以组会汇报、写入简历。** 核心亮点（ReAct Agent + Calculator 递归下降解析器 + Docker 沙箱 + Rust C ABI + Linux/Windows 双平台 CGO + Docker 四阶段构建 + 前端控制台 SPA）完整可用。
+**当前状态： 核心亮点（ReAct Agent + Calculator 递归下降解析器 + Docker 沙箱 + Rust C ABI + Linux/Windows 双平台 CGO + Docker 四阶段构建 + 前端控制台 SPA）完整可用。
