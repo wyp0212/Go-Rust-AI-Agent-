@@ -46,7 +46,7 @@ RUN npx vite build && ls -lh dist/
 # 阶段 4：运行时
 # ============================================================
 FROM debian:bookworm-slim AS runtime
-RUN apt-get update -qq && apt-get install -y -qq ca-certificates wget && rm -rf /var/lib/apt/lists/*
+RUN apt-get update && apt-get install -y -qq docker.io ca-certificates curl && rm -rf /var/lib/apt/lists/*
 
 WORKDIR /app
 COPY --from=go-builder /build/server .
@@ -55,6 +55,6 @@ COPY --from=frontend-builder /build/dist/ frontend/
 EXPOSE 8080
 
 HEALTHCHECK --interval=30s --timeout=3s --start-period=5s --retries=3 \
-    CMD wget --no-verbose --tries=1 --spider http://localhost:8080/health || exit 1
+    CMD curl -f http://localhost:8080/health || exit 1
 
 ENTRYPOINT ["./server"]
