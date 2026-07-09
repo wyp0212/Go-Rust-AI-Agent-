@@ -1,10 +1,10 @@
-# 项目完成度评估报告 — agent-service
+# 项目完成度评估报告 — Go+Rust AI Agent 编排服务
 
-**评估日期**: 2026-07-10 | **代码总量**: 1,704 行 (Go 627 + Rust 124 + 前端 468)
+**评估日期**: 2026-07-10 | **代码总量**: 1,762 行 | **仓库**: [GitHub](https://github.com/wyp0212/Go-Rust-AI-Agent-)
 
 ---
 
-## 一、项目整体完成度：**68%**
+## 一、项目整体完成度：**80%**
 
 ---
 
@@ -12,149 +12,185 @@
 
 | 模块 | 完成度 | 说明 |
 |:---|:---|:---|
-| Go 服务 | **85%** | HTTP API / Agent 编排 / 工具系统 / Token 计数已完整 |
-| Rust 模块 | **60%** | Token 计数完成，向量检索 & 模板渲染未实现 |
-| 前端页面 | **90%** | 聊天界面 / 执行链路 / 性能面板 / 模型切换均有 |
+| Go 服务端 | **95%** | HTTP API / Agent 编排 / 工具系统 / Token 计数 / SPA 静态文件全部完成 |
+| Rust 模块 | **70%** | Token 计数完成并打通 CGO，向量检索 & 模板渲染未实现 |
+| CGO 跨语言桥接 | **100%** | Linux + Windows 双平台 CGO 编译通过，三级回退方案就绪 |
+| 前端页面 | **95%** | 聊天界面 / 执行链路 / 性能面板 / 模型切换 / SPA 路由 |
 | 工具系统 | **75%** | Calculator + CodeExecutor 完成，Web Search / DB Query 未实现 |
-| 会话管理 | **30%** | 仅单会话内存存储，无 Redis / 多会话 / 上下文裁剪 |
-| Docker 部署 | **40%** | 有 Docker 沙箱执行 + Linux CGO 编译，无完整 Dockerfile |
-| 可观测性 | **10%** | 仅有日志打印，无 OpenTelemetry 集成 |
+| 会话管理 | **40%** | 单会话内存存储 + 消息修复 + 历史压缩，无 Redis / 多租户 |
+| Docker 部署 | **100%** | 四阶段 Dockerfile（Rust → Go CGO → 前端 Vite → Slim 运行时），117MB |
+| 可观测性 | **15%** | 日志打印 + Token 计数日志，无 OpenTelemetry 集成 |
+| 文档 | **90%** | README + 完成度报告 + 压测报告 + 代码注释 |
 
 ---
 
 ## 三、已完成功能清单
 
-### Go 服务端
+### Go 服务端（6 个路由）
 
 | 路由 | 方法 | 功能 |
 |:---|:---|:---|
 | `/health` | GET | 健康检查 |
 | `/status` | GET | 系统状态（Go/Rust/Docker/内存/运行时间） |
-| `/metrics` | GET | 性能指标（Token P99 / 响应时间 / 二进制大小等 10 项） |
+| `/metrics` | GET | 性能指标（Token P99 / 响应时间 / 二进制大小等 10 项，结果缓存） |
 | `/models` | GET | 可用模型列表 |
-| `/chat` | POST | 聊天接口（ReAct Agent + 工具调用） |
+| `/chat` | POST | ReAct Agent 聊天接口（支持 function calling） |
+| `/` + `/assets/*` | GET | 前端 SPA 静态文件服务 |
 
-### Agent 引擎 (internal/agent/)
+### Agent 引擎
 
-| 文件 | 功能 |
+| 功能 | 文件 |
 |:---|:---|
-| `agent.go` | ReAct 循环 (Plan→Execute→Observe, max 5 轮)、Token 计数日志、消息修复、历史压缩 |
-| `model_manager.go` | DeepSeek API 调用、function calling、key 脱敏、UTF-8 charset |
-| `tool_registry.go` | Tool 接口、注册表、Calculator (递归下降解析器)、CodeExecutor (Docker 沙箱) |
-| `types.go` | Message / ChatRequest / ChatResponse / ToolCallItem (OpenAI 兼容格式) |
+| ReAct 循环（Plan → Execute → Observe，max 5 轮） | `agent.go` |
+| 消息修复（自动补全缺失的 tool_call_id） | `agent.go` |
+| 对话历史压缩（移除 tool 消息和中间 assistant 消息） | `agent.go` |
+| Token 计数日志（用户消息 + 每轮收发） | `agent.go` |
+| DeepSeek API 调用（function calling + tool_calls 解析） | `model_manager.go` |
+| API Key 脱敏 + 格式校验 | `model_manager.go` |
+| 工具注册表 + Calculator（递归下降解析器） | `tool_registry.go` |
+| Code Executor（Docker 沙箱隔离） | `tool_registry.go` |
 
-### Rust Token 计数 (rust_tokenizer/)
+### Rust Token 计数
 
-| 组件 | 功能 |
+| 组件 | 说明 |
 |:---|:---|
-| `lib.rs` | `#[unsafe(no_mangle)] pub unsafe extern "C" fn token_count`、OnceLock 单例、空指针/UTF-8 保护 |
-| `bin/token_count.rs` | stdin 读取文本 → 输出 token 数（非 CGO 回退用） |
-| 单元测试 | 4 个测试 (english/chinese/empty/null) 全部通过 |
-| CGO 桥接 | Linux (`-lrust_tokenizer -lm`) + Windows (`-lws2_32`…) 双平台 build tag |
-| 回退方案 | `//go:build !cgo` → os/exec 子进程 → 字符估算 三级降级 |
-| Docker 编译 | Linux ELF 二进制 `server_cgo` 已成功链接 `token_count` 符号 |
+| `#[unsafe(no_mangle)] pub unsafe extern "C" fn token_count()` | C ABI 导出 |
+| `OnceLock` 全局分词器单例 | 只加载一次 |
+| `tiktoken-rs` cl100k_base | GPT-4 标准分词器，离线可用 |
+| 空指针 / 无效 UTF-8 保护 | 返回 -1 |
+| 单元测试 4 个全通过 | english / chinese / empty / null |
+| 独立二进制 `token_count.exe` | stdin 读取 → 输出 token 数 |
 
-### 前端 (frontend/src/)
+### CGO 跨语言桥接
+
+| 平台 | 产物 | 状态 |
+|:---|:---|:---|
+| Linux（Docker 内） | `librust_tokenizer.a` + `server_cgo` (ELF) | ✅ 已部署 |
+| Windows（MSYS2 MinGW） | `librust_tokenizer.a` + `server_cgo.exe` (PE32+) | ✅ 编译通过 |
+| 非 CGO 回退 | `//go:build !cgo` → os/exec 子进程 → 字符估算 | ✅ 三级降级 |
+
+### 前端控制台
 
 | 功能 | 说明 |
 |:---|:---|
 | 深色主题聊天界面 | 类 ChatGPT 对话布局 |
 | 模型选择下拉框 | 从 /models 动态加载 |
-| 状态指示灯 | Go/Rust/Docker 三色在线状态 |
+| 状态指示灯 | Go / Rust / Docker 三色在线状态 |
 | Agent 执行链路卡片 | 步骤序号 + thought + action 标签 + result |
 | 工具调用标签 | 🧮 调用计算器 / 🐳 Docker 沙箱执行 |
-| 性能指标面板 | 10 项指标，5 秒自动刷新，带熔断 |
-| Token 统计 | 本次消耗 + 累计消耗，使用后端真实数据 |
-| 防请求堆积 | AbortController 超时 + 上次未返回跳过 + 连续失败 3 次暂停 |
+| 性能指标面板 | 10 项指标，10s 自动刷新，带熔断 + 超时 |
+| Token 统计 | 本次 + 累计，使用后端真实数据 |
+| SPA 路由 | Vite 构建 → Docker 内 /app/frontend 静态服务 |
 
 ### 安全措施
 
-| 措施 | 实现 |
+| 措施 | 实现方式 |
 |:---|:---|
 | Calculator 表达式长度限制 | ≤ 100 字符 |
 | Calculator 非法字符拒绝 | 仅允许数字/运算符/括号/小数点 |
 | Calculator 除零检测 | 返回明确错误 |
-| Code Executor 代码上限 | ≤ 10KB |
-| Code Executor 危险关键词 | 10 个关键词检测 (subprocess, socket, eval 等) |
+| Code Executor 代码长度限制 | ≤ 10KB |
+| Code Executor 危险关键词检测 | subprocess, socket, eval 等 10 个关键词 |
 | Docker 网络隔离 | `--network none` |
 | Docker 内存限制 | `--memory 128m` |
 | Docker CPU 限制 | `--cpus 0.5` |
-| 双重超时 | Go context + Docker timeout 均为 10s |
+| 双重超时控制 | Go context + Docker timeout 均为 10s |
 | API Key 脱敏 | 错误响应中替换为 `sk-****` |
 
-### 性能压测 (hey -n 100 -c 10)
+### Docker 部署
 
-| 指标 | 实际 |
+| 阶段 | 基础镜像 | 产物 |
+|:---|:---|:---|
+| 1. Rust 编译 | `rust:1.96` | `librust_tokenizer.a` |
+| 2. Go CGO 编译 | `golang:1.26-bookworm` | `server` (31MB) |
+| 3. 前端构建 | `node:22-slim` | `dist/` (Vite 打包) |
+| 4. 运行时 | `debian:bookworm-slim` | 117MB 最终镜像 |
+
+### GitHub
+
+| 项目 | 状态 |
 |:---|:---|
-| 成功率 | 100% (200 × 100) |
-| 500 错误 | 0 |
-| 并发会话 | 10 |
-| P50 延迟 | 9.35s (瓶颈 99.9% 在 LLM 推理) |
-| P99 延迟 | 14.09s |
-| Go 服务开销 | < 2ms |
+| 仓库 | https://github.com/wyp0212/Go-Rust-AI-Agent- |
+| README.md | ✅ 技术栈 / 快速启动 / API 文档 / CGO 编译指南 |
+| .gitignore | ✅ 排除二进制 / target / node_modules / .env |
 
 ---
 
-## 四、未完成 / 待优化（按优先级）
+## 四、性能基准（hey -n 100 -c 10）
 
-### P0 — 核心功能
-
-| 序号 | 项目 | 说明 |
+| 指标 | 数值 | 判定 |
 |:---|:---|:---|
-| 1 | 多模型抽象层 | 文档要求 any-llm-go + 8+ provider，目前仅 DeepSeek |
-| 2 | 故障转移机制 | Ollama(优先)+OpenAI(备用) 自动切换 |
-| 3 | 流式响应 (SSE) | 当前用户阻塞等待完整响应 |
-
-### P1 — 性能与体验
-
-| 序号 | 项目 | 说明 |
-|:---|:---|:---|
-| 4 | GCC + CGO 打通 | Windows 下 CGO 不可用，Token 计数走字符估算 |
-| 5 | 会话管理 | 无多 session 隔离、无 Redis 持久化 |
-| 6 | 上下文裁剪 | 无长对话自动裁剪和 Token 配额管理 |
-| 7 | CLI 交互客户端 | 文档成果形式要求 |
-| 8 | Docker 容器化部署 | 无一键启动 Dockerfile |
-
-### P2 — 拓展方向
-
-| 序号 | 项目 |
-|:---|:---|
-| 9 | Rust 向量检索引擎 (RAG) |
-| 10 | Rust 模板渲染引擎 |
-| 11 | 多 Agent 协作 (GraphAgent) |
-| 12 | Web Search / Database Query 工具 |
-| 13 | OpenTelemetry 可观测性 |
-| 14 | JWT 认证 + RBAC 权限控制 |
-| 15 | 项目设计报告文档 |
+| 成功率 | 100% | ✅ |
+| 500 错误 | 0 | ✅ |
+| 并发会话 | 10 | ✅ |
+| P50 延迟 | 9.35s | ⚠️ 瓶颈在 LLM 推理（resp wait 平均 8.7s） |
+| P99 延迟 | 14.09s | ⚠️ 同上 |
+| Go 服务开销 | < 2ms | ✅ |
 
 ---
 
-## 五、与文档要求的差距分析
+## 五、与项目文档要求的差距分析
 
 | 文档章节 | 要求 | 现状 | 差距 |
 |:---|:---|:---|:---|
-| 模块1: 多模型抽象层 | any-llm-go + 8+ provider | 仅 DeepSeek | **大** |
-| 模块2: Agent 编排 | tRPC-Agent-Go / GraphAgent | 自研 ReAct 循环 | **中** |
-| 模块3: 工具系统 | 4 基础 + 2 拓展 | 2 基础 (Calculator + CodeExecutor) | **中** |
-| 模块4: Rust 计算层 | Token + 向量检索 + 模板渲染 | 仅 Token 计数 | **大** |
-| 模块5: 会话管理 | Redis / 智能上下文裁剪 | 仅内存单会话 | **大** |
-| 模块6: 可观测性 | OpenTelemetry | 仅有 log.Printf | **大** |
-| 性能: Token P99 | < 1ms | ~0.001ms (估算) / Rust 真实值待测 | ✅ |
-| 性能: Agent 响应 | < 5s | 9.35s (LLM 推理瓶颈) | ⚠️ |
-| 性能: 二进制大小 | < 30MB | 31MB (无 Rust 链接) / 41MB (含 Rust) | ❌ |
-| 性能: 并发会话 | 10+ | 10 (压测已验证) | ✅ |
-| 性能: 模型切换 | < 50ms | N/A (仅单一 provider) | ❌ |
+| 模块1：多模型抽象层 | any-llm-go + 8+ provider | 仅 DeepSeek，无抽象层 | 大 |
+| 模块2：Agent 编排 | tRPC-Agent-Go / GraphAgent | 自研 ReAct 循环 | 中 |
+| 模块3：工具系统 | 4 基础 + 2 拓展 | 2 基础（Calculator + Code Executor） | 中 |
+| 模块4：Rust 计算层 | Token + 向量检索 + 模板渲染 | 仅 Token 计数 | 大 |
+| 模块5：会话管理 | Redis / 上下文裁剪 | 内存单会话 + 消息压缩 | 中 |
+| 模块6：可观测性 | OpenTelemetry | 仅有 log.Printf | 大 |
+
+### 性能指标对照
+
+| 指标 | 目标 | 实际 | 判定 |
+|:---|:---|:---|:---|
+| Token 计数 P99 | < 1ms | < 0.01ms（CGO 模式） | ✅ |
+| Agent 首次响应 | < 5s | 9.35s（LLM 推理瓶颈） | ❌ |
+| 并发会话 | 10+ | 10（压测已验证） | ✅ |
+| 二进制大小 | < 30MB | 31MB（Go 独立）/ 57MB（含 Rust 静态链接） | ❌ |
+| 模型切换耗时 | < 50ms | N/A（仅单一 provider） | ❌ |
+
+### 功能验证对照
+
+| 验证场景 | 状态 |
+|:---|:---|
+| 工具调用流程：输入"计算 123 * 456 + 789" → Agent 调用 Calculator → 返回结果 | ✅ |
+| 多轮对话：输入"我的名字叫张三" → "我叫什么名字" → 正确记忆 | ✅ |
+| 代码执行：输入"用 Python 写 fib(10)" → Docker 沙箱输出 55 | ✅ |
+| 压力测试：100 请求 10 并发 → 100% 成功率 | ✅ |
 
 ---
 
-## 六、建议：接下来应该做什么
+## 六、期间解决的关键技术问题
 
-1. **装 GCC + 打通 CGO**（5 分钟）— Token 计数走 Rust 真实路径，项目最大亮点
-2. **补 Dockerfile**（30 分钟）— 一键构建 Linux CGO 二进制
-3. **补 CLI 客户端**（1 小时）— 满足文档成果形式第三项
-4. **写项目设计报告**（2 小时）— 文档要求的成果形式第四项
-5. **模型抽象层 + Ollama 集成** — 对应文档模块 1，增加技术深度
+| 问题 | 解决方案 |
+|:---|:---|
+| MSVC CGO 不兼容（`/Werror` 参数） | 安装 MSYS2 MinGW-w64 GCC + 切换 Rust 到 GNU target |
+| `undefined reference to NtReadFile` | CGO LDFLAGS 添加 `-lntdll`（Rust GNU 依赖 NT DLL） |
+| DeepSeek API `missing field 'type'` | ToolCallItem 结构体重构为 OpenAI 兼容格式（嵌套 function + type 字段） |
+| tool_calls JSON 序列化错误 | assistant 消息完整保留 ToolCalls 字段，不再裁剪 |
+| 多轮对话工具消息导致 400 | `compactHistory()` 移除旧轮次 tool/中间 assistant 消息 |
+| PowerShell 中文乱码 | `@{} | ConvertTo-Json` 替代裸字符串 `'{}'` |
+| 前端轮询堆积阻塞 /chat | AbortController 超时 + pending 标志 + 熔断机制 |
+| 前端 Token 数与后端不一致 | ChatResponse 新增 token_count / total_tokens，前端直接读取 |
+| Docker Rust 构建 glibc 2.39 缺失 | `rust:1.96-bookworm` → `rust:1.96`（更新基础镜像） |
+| 前端 JS 加载返回 HTML | 移除 NoRoute catch-all，改为显式 StaticFile |
 
 ---
 
-**当前状态：可以组会汇报、写入简历。** 核心亮点（ReAct Agent + Calculator 递归下降解析器 + Docker 沙箱 + Rust C ABI 导出 + 双平台 CGO 桥接 + 前端控制台）已经完整可用。
+## 七、建议：接下来应该做什么
+
+| 优先级 | 任务 | 预估时间 |
+|:---|:---|:---|
+| P0 | 编写项目设计报告文档 | 2 小时 |
+| P0 | 接入 Ollama 本地模型 | 1 小时 |
+| P1 | 实现流式响应（SSE） | 2 小时 |
+| P1 | 多模型抽象层 + 故障转移 | 3 小时 |
+| P1 | 会话管理（多租户 + Redis） | 2 小时 |
+| P2 | CLI 交互客户端 | 1 小时 |
+| P2 | Web Search / DB Query 工具 | 2 小时 |
+| P2 | OpenTelemetry 集成 | 1 小时 |
+
+---
+
+**当前状态：可以组会汇报、写入简历。** 核心亮点（ReAct Agent + Calculator 递归下降解析器 + Docker 沙箱 + Rust C ABI + Linux/Windows 双平台 CGO + Docker 四阶段构建 + 前端控制台 SPA）完整可用。
